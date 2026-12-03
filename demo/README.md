@@ -1,0 +1,3 @@
+# R.O.M.E. offline browser preview
+
+Download and open [offline-browser-preview.html](offline-browser-preview.html) locally. Choose a station and enter `123456` (demo only). No MATLAB, Python, ADAM module or network connection is required. The preview embeds the current HTML/CSS/JavaScript and a synthetic API fixture. It demonstrates sign-in, navigation, illustrative trends, settings, tuning and mock commands. It does not execute the production MATLAB PID, thermal model, logging or hardware control; demo exports are synthetic, not the production CSV schema. Do not use demo values for commissioning. Screenshots in `assets/` are rendered from this preview.
