@@ -31,15 +31,19 @@ classdef UnitOpsMaster < handle
         ExperimentLogs   % Per-station append-only experiment records
         Closing = false
     end
+    properties (Access=private)
+        HeartbeatDiagnostics
+    end
     methods
         function obj = UnitOpsMaster(root)
             obj.Root = char(root);
             obj.Runtime = fullfile(obj.Root,'runtime');
+            obj.HeartbeatDiagnostics=UnitOpsHeartbeatDiagnostics(obj.Runtime);
             if ~exist(obj.Runtime,'dir'),mkdir(obj.Runtime);end
             inbox=fullfile(obj.Runtime,'inbox');
             if ~exist(inbox,'dir'),mkdir(inbox);end
             obj.S = repmat(obj.blankStation(),1,4);
-            blankLog=struct('sim_file','','live_file','sim_active',false,'live_active',false, ...
+            blankLog=struct('sim_file','','live_file','','sim_active',false,'live_active',false, ...
                 'sim_start',NaN,'live_start',NaN,'sim_count',0,'live_count',0, ...
                 'sim_events',{{}},'live_events',{{}},'sim_reached_count',0, ...
                 'live_reached_count',0,'sim_reached',false,'live_reached',false, ...
@@ -62,6 +66,7 @@ classdef UnitOpsMaster < handle
             start(obj.LoopTimer);
         end
 
+        % Initialize independent state and control parameters for each station.
         function S=blankStation(~)
             S=struct('number',1,'ai_channel',0,'output_channel',NaN, ...
               'setpoint',35,'kp',2,'ki',0.015,'kd',0,'control_mode','PID', ...
@@ -76,6 +81,7 @@ classdef UnitOpsMaster < handle
               'cool_disturbance',0,'history',zeros(0,12));
         end
 
+        % Build the central instructor-only controls and status table.
         function makeUI(obj)
             f=uifigure('Name','UnitOps | MATLAB Master | ADAM-6024 + ADAM-6050', ...
                 'Position',[60 70 1100 800],'CloseRequestFcn',@(~,~)obj.close());
@@ -191,17 +197,19 @@ classdef UnitOpsMaster < handle
             obj.updateUI();
         end
 
-        function ensureDigitalConnected(obj)
+        % Open the digital module and verify OFF logic before enabling commands.
+        function ensureDigitalConnected(obj,immediate)
+            if nargin<2,immediate=false;end
             if obj.DigitalReady && ~isempty(obj.Digital),return;end
             now_s=posixtime(datetime('now','TimeZone','UTC'));
-            if obj.LastDigitalAttempt>0 && now_s-obj.LastDigitalAttempt<5,return;end
+            if ~immediate && obj.LastDigitalAttempt>0 && now_s-obj.LastDigitalAttempt<5,return;end
             obj.LastDigitalAttempt=now_s;
             try
-                obj.Digital=modbus('tcpip',obj.DigitalIP,obj.DAQPort);
+                obj.Digital=obj.openDigitalConnection();
                 % Force only the four assigned channels to OFF on connection.
                 write(obj.Digital,'coils',17,[0 0 0 0]);
                 rb=double(read(obj.Digital,'coils',17,4));
-                if any(rb~=0),error('DO0-DO3 did not acknowledge OFF');end
+                if numel(rb)~=4 || any(rb(:)~=0),error('DO0-DO3 did not acknowledge OFF');end
                 obj.DigitalReady=true;
                 for j=1:4
                     obj.S(j).do_request=false;
@@ -223,21 +231,32 @@ classdef UnitOpsMaster < handle
 
         function reportError(obj,evt)
             try
-                obj.stopAll();
-                obj.DAQMessage=['MATLAB timer error: ' evt.Data.Message];
+                if obj.stopAll()
+                    obj.DAQMessage=['MATLAB timer error: ' evt.Data.Message];
+                end
             catch
             end
         end
 
+        % Run commands, acquisition, control, logging and publication in one timer callback.
         function tick(obj)
             if obj.Busy || obj.Closing,return;end
             obj.Busy=true;
+            diagnostics=obj.HeartbeatDiagnostics;
+            if diagnostics.Enabled
+                diagnostics.beginTick(obj.OutputArmed,[obj.S.live_running]);
+                trace=onCleanup(@()diagnostics.finishTick(obj.OutputArmed,[obj.S.live_running]));
+            end
             try
                 dt=min(3,max(.2,toc(obj.LastTick)));
                 obj.LastTick=tic;
+                diagnostics.phase('commands');
                 obj.handleCommands();
+                diagnostics.phase('digital_connect');
                 obj.ensureDigitalConnected();
+                diagnostics.phase('analog_read');
                 obj.readADAM();
+                diagnostics.phase('station_control');
                 for i=1:4
                     s=obj.S(i);
                     if s.sim_running
@@ -261,18 +280,22 @@ classdef UnitOpsMaster < handle
                         s.live_seconds=s.live_seconds+dt;
                         if ~s.live_ok || ~isfinite(s.measured_c)
                             s.fault='Temperature input invalid or disconnected';
+                            diagnostics.record('live_trip',struct('station',i,'reason',s.fault));
                             obj.queueLogEvent(i,'live',['Input fault: ' s.fault]);
                             obj.S(i)=s;obj.stopLive(i);s=obj.S(i);
                         elseif s.measured_c>=obj.SoftwareTrip_C(i)
                             s.fault=sprintf('Instructor software temperature trip: %.1f C',obj.SoftwareTrip_C(i));
+                            diagnostics.record('live_trip',struct('station',i,'reason',s.fault));
                             obj.queueLogEvent(i,'live',['Temperature trip: ' s.fault]);
                             obj.S(i)=s;obj.stopLive(i);s=obj.S(i);
                         elseif s.setpoint<obj.AI_Tmin(i) || s.setpoint>=obj.SoftwareTrip_C(i)
                             s.fault='Live setpoint outside instructor-configured physical operating range';
+                            diagnostics.record('live_trip',struct('station',i,'reason',s.fault));
                             obj.queueLogEvent(i,'live',['Setpoint not permitted: ' s.fault]);
                             obj.S(i)=s;obj.stopLive(i);s=obj.S(i);
                         elseif obj.OutputArmed(i) && ~obj.hasBrowserHeartbeat(i)
                             s.fault='Student browser heartbeat lost';
+                            diagnostics.record('live_trip',struct('station',i,'reason',s.fault));
                             obj.queueLogEvent(i,'live','Browser heartbeat lost: heater control stopped; logging continues');
                             obj.S(i)=s;obj.stopLive(i);s=obj.S(i);
                         else
@@ -298,18 +321,32 @@ classdef UnitOpsMaster < handle
                     if size(s.history,1)>400,s.history=s.history(end-399:end,:);end
                     obj.S(i)=s;
                 end
+                diagnostics.phase('experiment_csv');
                 obj.recordExperimentSamples(); % Persistent append-only files, separate from 400-row plots.
+                diagnostics.phase('publish');
                 obj.publishAll();
+                diagnostics.phase('ui');
                 obj.updateUI();
             catch ME
+                diagnostics.failure('controller_fault',ME,struct());
+                diagnostics.phase('fault_recovery');
                 obj.DAQMessage=['Controller fault: ' ME.message];
                 obj.stopAll();
-                try,obj.publishAll();catch,end
-                try,obj.updateUI();catch,end
+                try
+                    obj.publishAll();
+                catch recoveryError
+                    diagnostics.failure('recovery_publish_error',recoveryError,struct());
+                end
+                try
+                    obj.updateUI();
+                catch recoveryError
+                    diagnostics.failure('recovery_ui_error',recoveryError,struct());
+                end
             end
             obj.Busy=false;
         end
 
+        % Calculate bounded PID demand for the selected plant.
         function [s,duty,p,iTerm,dTerm]=pidStep(obj,s,temp,dt,isLive)
             if isLive
                 integ=s.live_integral;prev=s.live_prev;
@@ -335,6 +372,7 @@ classdef UnitOpsMaster < handle
             else,s.sim_integral=integ;s.sim_prev=temp;end
         end
 
+        % Choose rule-based gain multipliers using error and error change.
         function [mP,mI,mD]=fuzzyGainMultipliers(~,e,de)
             % Lightweight 3x3 zero-order Sugeno rule-base supervisor.
             % Educational example only: NOT a trained ML model.
@@ -352,6 +390,7 @@ classdef UnitOpsMaster < handle
             mD=sum(weights.*dRules,'all')/den;
         end
 
+        % Read transmitter counts and diagnostic status from the analog module.
         function readADAM(obj)
             if isempty(obj.Analog)
                 try
@@ -395,6 +434,7 @@ classdef UnitOpsMaster < handle
             end
         end
 
+        % Write a logical output and verify the module readback.
         function check=commandDO(obj,i,on)
             if ~obj.DigitalReady || isempty(obj.Digital)
                 error('ADAM-6050 disconnected: no output command possible.');
@@ -415,26 +455,65 @@ classdef UnitOpsMaster < handle
             end
         end
 
-        function sendOff(obj,i)
+        % Attempt OFF; on failure stop/disarm all stations and reconnect immediately.
+        function confirmed=sendOff(obj,i)
             % OFF command only; NEVER assume this electrically removes AC power.
             if nargin<2,stations=1:4;else,stations=i;end
-            for j=stations
-                try
-                    if obj.DigitalReady && ~isempty(obj.Digital)
-                        write(obj.Digital,'coils',obj.S(j).output_channel,0);
-                        rb=double(read(obj.Digital,'coils',obj.S(j).output_channel,1));
-                        if rb~=0,error('OFF readback mismatch');end
-                        obj.S(j).do_readback=rb;
-                    end
-                catch ME
-                    obj.DigitalReady=false;obj.Digital=[];
-                    obj.DAQMessage=sprintf('DO%d OFF request failed: %s. Use physical disconnect!',j-1,ME.message);
+            diagnostics=obj.HeartbeatDiagnostics;
+            initialFailure=[];
+            try
+                if ~obj.DigitalReady || isempty(obj.Digital)
+                    error('UnitOps:DigitalUnavailable','ADAM-6050 connection unavailable');
                 end
-                obj.S(j).do_request=false;
-                if ~obj.DigitalReady,obj.S(j).do_readback=NaN;end
+                for j=stations
+                    write(obj.Digital,'coils',obj.S(j).output_channel,0);
+                    rb=double(read(obj.Digital,'coils',obj.S(j).output_channel,1));
+                    if ~isscalar(rb) || rb~=0
+                        error('UnitOps:OffMismatch','DO%d OFF readback mismatch',j-1);
+                    end
+                    obj.S(j).do_readback=rb;
+                    obj.S(j).do_request=false;
+                end
+            catch ME
+                initialFailure=ME;
+                obj.Digital=[];obj.DigitalReady=false;
+                obj.OutputArmed(:)=false;
+                stations=1:4;
+                for j=stations
+                    obj.S(j).live_running=false;
+                    obj.S(j).live_duty=0;
+                    obj.S(j).do_request=false;
+                    obj.S(j).do_readback=NaN;
+                end
+                % An OFF request cannot wait for the normal reconnection backoff.
+                obj.ensureDigitalConnected(true);
+                if ~obj.DigitalReady
+                    obj.DAQMessage=['DO0-DO3 OFF unverified. Use physical disconnect! ' obj.DAQMessage];
+                end
+                for j=stations
+                    if ~isempty(obj.OutputChecks{j}) && isvalid(obj.OutputChecks{j})
+                        obj.OutputChecks{j}.Value=false;
+                    end
+                end
+            end
+            confirmed=obj.DigitalReady;
+            if diagnostics.Enabled
+                if ~isempty(initialFailure)
+                    diagnostics.failure('output_off_initial_failure',initialFailure, ...
+                        struct('recovery_confirmed',confirmed));
+                end
+                outcome='off_logic_acknowledged';
+                if ~confirmed,outcome='off_unverified';end
+                results=cell(1,numel(stations));
+                for k=1:numel(stations)
+                    j=stations(k);
+                    results{k}=struct('station',j,'outcome',outcome,'digital_readback',obj.S(j).do_readback);
+                end
+                diagnostics.record('output_off',struct('results',{results}));
             end
         end
 
+        % Stop one live controller and request its output OFF.
         function stopLive(obj,i)
             if obj.S(i).live_running
                 obj.queueLogEvent(i,'live','Live PID stopped (heater output requested OFF)');
@@ -445,7 +524,8 @@ classdef UnitOpsMaster < handle
             obj.sendOff(i);
         end
 
-        function stopAll(obj)
+        % Stop both modes, disarm all stations and finalize active logs.
+        function confirmed=stopAll(obj)
             for j=1:4
                 if obj.ExperimentLogs(j).live_active
                     obj.queueLogEvent(j,'live','Instructor STOP ALL / controller fault: heating stopped');
@@ -464,24 +544,30 @@ classdef UnitOpsMaster < handle
                     obj.OutputChecks{j}.Value=false;
                 end
             end
-            obj.sendOff();
+            confirmed=obj.sendOff();
             try,obj.recordExperimentSamples();catch ME
-                obj.DAQMessage=['Experiment logging failed: ' ME.message];
+                if confirmed,obj.DAQMessage=['Experiment logging failed: ' ME.message];end
+                obj.HeartbeatDiagnostics.failure('stop_all_log_error',ME,struct());
             end
             try,obj.publishAll();catch,end
             try,obj.updateUI();catch,end
         end
 
+        % Use the shared fail-closed heartbeat reader; optionally record observations.
         function yes=hasBrowserHeartbeat(obj,i)
             path=fullfile(obj.Runtime,sprintf('heartbeat%d.txt',i));
-            yes=false;
-            try
-                v=str2double(strtrim(fileread(path)));
-                yes=isfinite(v) && abs(posixtime(datetime('now','TimeZone','UTC'))-v)<10;
-            catch
+            diagnostics=obj.HeartbeatDiagnostics;
+            if diagnostics.Enabled
+                [yes,observation]=readUnitOpsHeartbeat(path);
+                observation.station=i;
+                observation.accepted=yes;
+                diagnostics.record('heartbeat_check',observation);
+            else
+                yes=readUnitOpsHeartbeat(path);
             end
         end
 
+        % Consume station-scoped commands from the local bridge inbox.
         function handleCommands(obj)
             files=dir(fullfile(obj.Runtime,'inbox','*.json'));
             for k=1:min(40,numel(files))
@@ -590,6 +676,7 @@ classdef UnitOpsMaster < handle
             end
         end
 
+        % Calculate the selected tuning method from the station model.
         function [kp,ki,kd]=tuning(~,s,method)
             K=s.gain/100;T=s.tau;L=max(1,s.deadtime);
             switch method
@@ -627,6 +714,7 @@ classdef UnitOpsMaster < handle
             end
         end
 
+        % Create a new mode-specific CSV and update the latest-run reference.
         function startExperimentLog(obj,i,mode)
             % Create a NEW file per experiment. Never overwrite earlier experiments.
             folder=fullfile(obj.Runtime,'experiment_logs');
@@ -683,6 +771,7 @@ classdef UnitOpsMaster < handle
             obj.queueLogEvent(i,mode,sprintf('%s experiment started',mode));
         end
 
+        % Append active experiment samples independently of rolling history.
         function recordExperimentSamples(obj)
             % Runs from MATLAB's loop, independently of student browsers/Python.
             % Open/append/close every sample to preserve previous records on a crash.
@@ -696,6 +785,7 @@ classdef UnitOpsMaster < handle
             end
         end
 
+        % Record measurement, controller state, settings and pending events.
         function appendExperimentSample(obj,i,mode,epoch,stamp)
             s=obj.S(i);
             log=obj.ExperimentLogs(i);
@@ -768,6 +858,7 @@ classdef UnitOpsMaster < handle
             end
         end
 
+        % Detect sustained proximity to the setpoint.
         function checkSetpointMilestone(obj,i,mode,temp,sp)
             if ~isfinite(temp) || ~isfinite(sp),return;end
             within=abs(temp-sp)<=0.5;
@@ -796,6 +887,7 @@ classdef UnitOpsMaster < handle
             end
         end
 
+        % Publish station snapshots and rolling export data for the bridge.
         function publishAll(obj)
             epoch=posixtime(datetime('now','TimeZone','UTC'));
             for i=1:4
@@ -825,15 +917,37 @@ classdef UnitOpsMaster < handle
             end
         end
 
-        function writeJSON(~,path,v)
-            tmp=[path '.part'];
-            fid=fopen(tmp,'w');
-            if fid<0,error('Cannot write status file');end
-            c=onCleanup(@()fclose(fid));
-            fwrite(fid,jsonencode(v),'char');
-            clear c;
-            [ok,err]=movefile(tmp,path,'f');
-            if ~ok,error('Status file replace failed: %s',err);end
+        % Publish a complete JSON snapshot via temporary-file replacement.
+        function writeJSON(obj,path,v)
+            diagnostics=obj.HeartbeatDiagnostics;
+            if diagnostics.Enabled,started=tic;end
+            phase='open_status_part';
+            try
+                tmp=[path '.part'];
+                [fid,openError]=fopen(tmp,'w');
+                if fid<0
+                    if diagnostics.Enabled
+                        diagnostics.record('status_open_error',struct('station',v.number,'message',openError));
+                    end
+                    error('Cannot write status file');
+                end
+                c=onCleanup(@()fclose(fid));
+                phase='encode_and_write_status_part';
+                encoded=jsonencode(v);
+                count=fwrite(fid,encoded,'char');
+                clear c;
+                phase='replace_status';
+                [ok,err]=movefile(tmp,path,'f');
+                if ~ok,error('Status file replace failed: %s',err);end
+            catch ME
+                diagnostics.failure('status_publish_error',ME,struct('station',v.number,'operation',phase));
+                rethrow(ME);
+            end
+            if diagnostics.Enabled
+                diagnostics.record('status_publish',struct('station',v.number, ...
+                    'status_epoch_s',v.timestamp_epoch,'duration_ms',toc(started)*1000, ...
+                    'characters_encoded',numel(encoded),'values_written',count));
+            end
         end
 
         function writeCSV(obj,i,h)
@@ -866,6 +980,7 @@ classdef UnitOpsMaster < handle
             movefile(tmp,p,'f');
         end
 
+        % Refresh the instructor display from controller state.
         function updateUI(obj)
             if isempty(obj.Figure)||~isvalid(obj.Figure),return;end
             displayData=cell(4,9);
@@ -888,12 +1003,19 @@ classdef UnitOpsMaster < handle
             if isfinite(x),r=sprintf('%.2f C',x);else,r='--';end
         end
 
+        % Stop the timer and request all outputs OFF before closing.
         function close(obj)
             if obj.Closing,return;end
             obj.Closing=true;
             try,stop(obj.LoopTimer);delete(obj.LoopTimer);catch,end
-            obj.stopAll();
+            confirmed=obj.stopAll();
             try,delete(obj.Figure);catch,end
+            if ~confirmed,warning('UnitOps:OffUnverified','%s',obj.DAQMessage);end
+        end
+    end
+    methods (Access=protected)
+        function digital=openDigitalConnection(obj)
+            digital=modbus('tcpip',obj.DigitalIP,obj.DAQPort);
         end
     end
 end

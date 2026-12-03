@@ -1,0 +1,35 @@
+INSTRUCTOR VERIFICATION | APPEND-ONLY EXPERIMENT LOGS
+
+1. Keep heater mains isolated throughout initial tests.
+2. Extract ZIP to a NEW directory and close any older MATLAB controller/Python bridge.
+3. On master PC (Ethernet 192.168.0.200), run Start_UnitOps_Lab.
+4. Start Station 1 simulation; leave it running for 8+ minutes.
+   - Check runtime/experiment_logs/station1_sim_*.csv.
+   - There should be more than 400 samples, even though the browser chart
+     uses only the last 400 measurements.
+5. Change Kp, Ki, Kd and setpoint from the browser while sim is active.
+   - Look for individual `Kp changed`, etc. events in the Event column.
+   - Activate cooling; look for `Cooling disturbance changed`.
+6. Reset sim, then start again. Confirm the next run creates a SECOND CSV.
+   Existing CSVs must be unchanged.
+7. With NO heater mains connected, verify the live/SSR command path separately.
+   A live run creates a station1_live_*.csv with readback and armed flags.
+8. Disconnect ONLY the student's browser. The *armed* live controller is
+   expected to stop on missing heartbeat (~10 s); this should NOT stop the
+   MATLAB logger while MATLAB and ADAM-6024 still communicate.
+9. Reconnect, choose Live Experiment, and download the CSV. It should contain
+   the full current run, including browser heartbeat stop and cooldown samples.
+10. Confirm a steady temperature within +/-0.5 C of the setpoint for 5
+    successive valid controller updates produces `Setpoint reached`.
+11. Unplug the ADAM input network only during an isolated low-voltage test.
+    The log should show InputValid=0 and NaN measurement rather than a
+    fabricated value. The live controller must shut down.
+
+LIMITS
+- The Sample column increments 1,2,3...; whole-second Elapsed_s is rounded
+  real elapsed time and can skip/repeat when real sampling is irregular.
+- Logging requires an awake/powered master PC, running MATLAB, writable disk,
+  and an accessible ADAM sensor path for actual values.
+- Repeated CSV writes are not a power-failure-proof industrial historian.
+- This package was tested by Python HTTP/CSV checks and static source review,
+  not by execution of MATLAB or any physical heater.

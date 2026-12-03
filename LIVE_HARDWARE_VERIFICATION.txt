@@ -38,6 +38,6 @@ IMPORTANT FINDINGS
   must not depend on MATLAB or browser operation.
 - A single controller exception can stop/disarm ALL four stations.
 - The original uploaded package used the OLD master address .132; this ZIP
-  uses .239 in all relevant configuration/docs locations.
+  uses .200 in the current configuration.
 - Stop existing Python bridge instances on TCP port 8088 before launching.
 - Six-digit codes are for an isolated trusted LAN, NOT internet exposure.

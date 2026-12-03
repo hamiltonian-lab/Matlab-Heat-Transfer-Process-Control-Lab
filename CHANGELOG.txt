@@ -1,0 +1,256 @@
+FOUR-STATION HEAT TRANSFER PROCESS CONTROL LAB — CHANGELOG
+==========================================================
+Dates are taken from original notes or the supplied ZIP file timestamps.
+Same-day entries are grouped; order within a day is not a verified commit sequence.
+The supplied GitHub archive identifies snapshot 216e458a8147d61d46a7f94b810922168ece7810
+with ZIP timestamp 2026-11-13 15:54 (archive metadata, not full commit history).
+Earlier individual Git commit dates remain unavailable.
+
+Before / during October 2026 — initial commissioning (exact script dates unknown)
+  Early supplied scripts establish Modbus TCP connection, raw AI readings, range
+  diagnostics, current conversion, alternative transmitter spans and CSV/MAT logging.
+  This describes the archived scripts, not independently verified hardware results.
+
+2026-11-04 (archive file date; original note specifies November 2026)
+Source: CHANGES_CONFIGURABLE_LIMITS.txt
+----------------------------------------------------------------------
+UNITOPS REVISION — NOVEMBER 2026
+
+Changed:
+- Removed the fixed 600 s maximum live run duration.
+- Removed fixed simulation setpoint and PID tuning ceilings from student UI,
+  Python command validator and MATLAB command validator.
+- Added four independent instructor-editable software high-temperature trips,
+  each starting at 60 C and limited to the station's configured AI span.
+- Live start and live operation now require the setpoint below the applicable
+  station trip and a valid temperature signal.
+- Removed repeated arming confirmation modal; the instructor-only checkbox
+  and disarmed-on-start behavior are retained.
+- Changed web live-mode text to display the station-specific trip.
+
+Retained:
+- Automatic output-off requests on bad sensor status, overtemperature,
+  loss of student browser heartbeat and DAQ/control faults.
+- Stop individual station, Stop All, off-on-reconnect and default disarm.
+- 0-100% duty saturation and anti-windup, because an SSR is on/off.
+- Web station authentication and assignment isolation.
+- PWM cycle period restricted to 4-120 s for predictable physical cycling.
+
+IMPORTANT:
+- 0-150 C analog input spans in this code are PROVISIONAL. Verify the
+  actual transmitter ranges per station before enabling physical heating.
+- MATLAB and real ADAM hardware have not been tested here. Validate with
+  heater electrical power isolated; retain independent hardwired protection.
+
+2026-11-04 (archive file date; original note specifies November 2026)
+Source: CHANGES_6_DIGIT_CODES.txt
+----------------------------------------------------------------------
+NOVEMBER 2026 — 6-DIGIT STUDENT LOGIN / MASTER IP UPDATE
+
+- Four unique randomly generated six-digit numeric student access codes.
+- Codes persist in runtime/access_codes.json across service restarts.
+- Existing legacy long/alphanumeric codes in that file automatically rotate
+  to six-digit codes on first start with the new Python bridge.
+- Instructor sees codes via "Open station access codes" and runtime/
+  ACCESS_CODES_FOR_INSTRUCTOR.txt; no code is sent to browsers without login.
+- Student login field now accepts six digits and uses a numeric keyboard.
+- Replaced the uploaded package's old master IP 192.168.0.132 with the
+  user's established static Ethernet IP 192.168.0.200 in the launcher,
+  MATLAB display, bridge default and documentation.
+- No changes to Modbus I/O commands, PID, station mappings, arming logic,
+  software thermal trips, SSR duty commands, or MATLAB controller UI layout.
+- MATLAB/hardware output switching NOT verified here; see LIVE_HARDWARE_VERIFICATION.txt.
+
+2026-11-04 (explicit note date)
+Source: TIMESTAMP_FIX_README.txt
+----------------------------------------------------------------------
+FIXED: MATLAB / PYTHON TIMEBASE MISMATCH (2026-11-04)
+
+Previously UnitOpsMaster.m used posixtime(datetime('now')) in four places.
+MATLAB interprets a timezone-free datetime as UTC, even if 'now'
+reflects the local clock. Python's time.time() is already UTC-based.
+This made browser status appear MATLAB offline/stale and caused valid
+browser commands and heartbeats to be dropped due to apparent age.
+
+Changed ALL FOUR occurrences to:
+    posixtime(datetime('now','TimeZone','UTC'))
+
+The four affected places are digital connection retry timing,
+student heartbeat validation, command-age validation, and station
+status publication.
+
+No changes were made to PID calculation, physical arming, ADAM mapping,
+SSR logic, trip conditions, or station-code generation.
+
+DEPLOYMENT
+1. Stop MATLAB controller. Turn heater mains off/disconnect; outputs should
+   be independently verified OFF before starting a new instance.
+2. Close any previous Python bridge instance. E.g. inspect with PowerShell:
+   Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'bridge\.py' } | Select ProcessId,CommandLine
+3. Extract this ZIP to a NEW folder, preserving its folder structure.
+4. Start MATLAB from the extracted directory with Start_UnitOps_Lab.
+5. Browse to http://192.168.0.200:8088 . The student computer needs only a browser.
+6. Student 6-digit codes can be read from runtime/ACCESS_CODES_FOR_INSTRUCTOR.txt
+   on the master PC. Codes from a prior extraction will not automatically carry
+   over into this separate folder unless its access_codes.json is copied over.
+7. Verify MATLAB online freshness and simulation command delivery first.
+   Commission hardware low-voltage paths separately before connecting heaters.
+
+VERIFICATION
+MATLAB was not executed in the build environment, and no ADAM/SSR
+hardware was connected. Syntax and Python bridge tests are included in
+build checks but physical live operation is NOT certified.
+
+2026-11-04 (explicit note date)
+Source: FIX_BUTTONS_AND_TUNING.txt
+----------------------------------------------------------------------
+Layout fix (Nov 4, 2026)
+
+- Removed the previously requested big instruction box (still absent).
+- Enlarged the instructor controls grid row from 154 to 194 pixels.
+- Explicitly set controls grid padding and row spacing; button row is 64 pixels tall, preventing clipping.
+- Reduced the mostly empty station table area from 230 to 190 pixels.
+- All four button callbacks and controls remain unchanged.
+- Student simulation/live CSV exports, six-digit logins, time zone fix, IP, PID, Modbus commands and fault protections unchanged.
+
+MATLAB rendering has not been exercised in this environment.
+
+Tuning (shared gains for simulation/live):
+- ZN PI: Kp=0.9*tau/(K*L), Ki=Kp/(3L), Kd=0.
+- ZN PID: Kp=1.2*tau/(K*L), Ki=Kp/(2L), Kd=Kp*L/2.
+- Conservative IMC PI: lambda=max(tau/2,L); Kp=tau/(K*(lambda+L)); Ti=min(tau,4*(lambda+L)); Ki=Kp/Ti, Kd=0.
+- K = heaterGain / 100; L=max(1, deadTime).
+- Manual: keeps current gains, selects plain PID mode.
+- Fuzzy: activates 3x3 rule-based gain scheduling, retaining base gains.
+WARNING: model parameters are illustrative. ZN results may saturate immediately and should not be used to command live heating without identification, commissioning, and proper independent cutoffs.
+
+2026-11-12 (archive file date; original note specifies November 2026)
+Source: PERSISTENT_EXPERIMENT_LOGGING_README.txt
+----------------------------------------------------------------------
+PERSISTENT EXPERIMENT LOGGING | NOV 2026
+
+This is the 192.168.0.200 build with added master-PC durable recording.
+The original PID, ADAM Modbus reads/writes, SSR duty, software trips,
+heartbeat interlocks and browser layout are unchanged.
+
+- Every time a station starts a digital twin or live experiment, MATLAB creates
+  a NEW CSV file in runtime/experiment_logs/.
+- Each subsequent MATLAB sample is appended to disk and closed immediately.
+  Earlier records are not overwritten by the 400-row chart buffer.
+- Student export from Simulation/Live tab downloads that mode's latest full run.
+- Each CSV contains a Sample column (always 1,2,3,...), rounded Elapsed_s,
+  precise ElapsedExact_s, local timestamp, and UTC epoch timestamp.
+  Actual seconds may occasionally repeat/skip due to timer jitter; do not treat
+  sample count as a precisely calibrated clock.
+- Event column captures setting changes, tuning, disturbance, start/stop,
+  sensor status changes, and setpoint reached (within 0.5 C for 5 updates).
+- Browser disconnection does NOT delete logs and master acquisition continues
+  while MATLAB and ADAM-6024 are working. The existing browser heartbeat
+  protection STILL STOPS physical PID/output when the browser is lost.
+  The logging session stays open after that automatic stop, retaining cooldown
+  measurements until a student STOP, instructor STOP ALL, a restart, or closing MATLAB.
+- Explicit student STOP / Reset Simulation closes that run after the last sample;
+  a later Start creates a new file. MATLAB close requests STOP ALL.
+- No software can record measurements while the master PC is powered off,
+  MATLAB is stopped, storage is full, or acquisition hardware is unreachable.
+  Sensor failure is logged using NaN and InputValid=0; data are never invented.
+- Events also include SSR ON/OFF commands and unusually long sampling gaps.
+- This is CSV, readable in Excel; it is not a multi-sheet .xlsx workbook.
+- CSV logging is on the master PC, not the remote computer. Keep runtime/
+  excluded from Git, as it can contain credentials and student measurements.
+- Test with heaters unplugged first, especially prolonged run, browser
+  disconnect, stop/restart, CSV download, and error cases.
+
+Main file: UnitOpsMaster.m
+Persistent methods: startExperimentLog, recordExperimentSamples,
+appendExperimentSample, checkSetpointMilestone, queueLogEvent.
+Browser export selection: bridge.py /api/export.csv.
+
+2026-11-13 — supplied GitHub snapshot (archive timestamp)
+- Source already includes the November 12 persistent logging implementation.
+- Comparison with November 16 source confirms the only executable differences
+  are the missing constructor value and the optional -nosplash launcher flag.
+- Original README and several docs still describe the earlier rolling export.
+
+2026-11-16 (dated hotfix filename and archive date)
+Source: HOTFIX_STARTUP_2026-11-16.txt
+----------------------------------------------------------------------
+HOTFIX — startup crash in the persistent logging version
+
+1) UnitOpsMaster.m, constructor line 42:
+   Added the missing empty-string value for the live_file field in blankLog=struct(...).
+   Before:  'sim_file','','live_file','sim_active',false,...
+   After:   'sim_file','','live_file','','sim_active',false,...
+
+2) Launch_Lab.bat:
+   Removed the optional -nosplash MATLAB command-line flag, which produced
+   "Warning: Unrecognized command line option: nosplash" on the reported PC.
+
+No changes to PID tuning, Modbus addresses, SSR scheduling, browser pages,
+authentication, or experiment logging behavior beyond this constructor fix.
+
+Recovery:
+- Close any old UnitOps instructor UI and its Python bridge (port 8088).
+- Extract this ZIP into a fresh folder and open MATLAB in that folder.
+- Run: clear classes
+- Run: master = Start_UnitOps_Lab;
+- Verify MATLAB GUI opens and the station browser connects.
+- With heater power isolated, confirm the first 10–20 seconds of a digital
+  twin test creates a CSV under runtime/experiment_logs.
+
+Static checks performed on the package: constructor struct field/value pairs,
+Python syntax, JavaScript syntax, archive integrity. MATLAB runtime and ADAM
+hardware could not be executed in this environment.
+
+2026-11-24 — Heartbeat reliability and digital OFF recovery (date from supplied diagnostic notes)
+- Reported Windows overwrite race: MATLAB read an empty heartbeat during a bridge write.
+- Per-station locks and same-directory atomic heartbeat replacement preserve the previous timestamp until replacement succeeds.
+- Windows status-file reader allows delete sharing to reduce snapshot publication conflicts.
+- Shared MATLAB heartbeat reader retains the existing absolute 10-second freshness predicate.
+- Optional bounded MATLAB and Python diagnostic traces; browser component pending the latest www files.
+- Failed OFF verification stops/disarms all stations and immediately attempts a fresh digital connection; four zero readbacks are required.
+- Supplied notes report a 30-minute isolated soak and a stale-client recovery test; original traces and test sources are not included.
+
+2026-12-03 — GitHub documentation / test-bench packaging
+- Added explanatory comments to MATLAB master, launcher, verifier, Python bridge and browser JS.
+- Preserved every original source line; no executable changes to the uploaded application.
+- Consolidated all six revision notes into this file; kept commissioning guides separate.
+- Preserved all 11 supplied early MATLAB scripts under descriptive runnable names.
+- Added independent, command-window-only DAQ, transmitter, PID and isolated DO test examples.
+- Added public-repository ignore rules; excluded the supplied MAT measurement file pending data review.
+- Updated README for persistent logging, startup hotfix, test bench and wired network.
+- Merged the subsequently supplied complete GitHub snapshot, preserving all six
+  assets, offline demo, original README structure, contribution policy and
+  technical guides. Corrected older logging documentation against current code.
+- Final archive is a complete source tree, not an update overlay.
+- Static source checks only; no MATLAB or physical hardware execution.
+
+2026-12-03 — Current-source HMI documentation refresh
+  Rechecked the newly supplied November 16 application ZIP against the annotated
+  application; no executable application changes. Regenerated four student
+  browser screenshots from current frontend files using an isolated mock API.
+  Rebuilt the standalone preview from those same files and clarified demo data
+  limitations. Updated README, launch notes and technical guides; added HMI.md
+  for the actual instructor console and student tabs. Preserved original apparatus
+  image and schematic. No MATLAB runtime screenshot or hardware validation claimed.
+
+2026-12-03 — Latest backend staging
+- Replaced November 16 backend with the latest individually supplied files; comment-only annotations.
+- Kept prior documentation organization, test bench and apparatus assets.
+- Corrected older IP and Wi-Fi references and incorporated heartbeat diagnostics guide.
+- Removed outdated frontend screenshots and demo from this staging package; awaiting three latest www files.
+- No MATLAB or hardware verification performed for this packaging update.
+
+2026-12-03 — R.O.M.E. frontend integration (source receipt / documentation date)
+- Integrated the latest individually supplied index.html, app.js and style.css; timestamped HTML filename normalized to index.html as expected by the bridge.
+- R.O.M.E. identity, process mimic, aligned PV readout, heat-demand indication, separated SSR readback, status panels, responsive layout and canvas trends.
+- Browser trace supports bounded event history, visibility and poll correlation headers. Stale snapshots no longer populate current instrument readings; last trend remains labeled.
+- Added brief comments to frontend without executable changes. Regenerated synthetic screenshots and local-only demo; updated main and technical READMEs.
+- Runtime files remain private; original tests and bench evidence are pending receipt. No MATLAB, Windows or hardware runtime validation performed here.
+
+2026-12-03 — Regression suite integration
+- Added all seven original tests and synthetic telemetry fixture files under tests/.
+- Test-only portability fix: explicitly assign winerror=32 to injected sharing errors on non-Windows hosts. Production behavior and assertions unchanged.
+- Python: seven passed, one Windows-specific test skipped (Linux). Node browser diagnostics regression passed. Short synthetic fixture startup, four station logins/state/heartbeat and static asset HTTP checks passed.
+- Restored hardware-free test and soak instructions; updated README, roadmap and diagnostics documentation.
+- MATLAB tests included but not executed; historical bench reports and private runtime data not supplied.

@@ -18,7 +18,7 @@ Station 4: AI3 -> ADAM-6050 DO3 / coil 20
 PREPARATION
 1. Set an UNUSED static IP 192.168.0.21 on the ADAM-6050 in Advantech Utility.
    Verify no conflicts in router DHCP. Connect both ADAMs and central PC to
-   three separate LAN ports of lab router. Students connect on lab Wi-Fi.
+   three separate LAN ports of lab router. Students connect via wired Ethernet through the lab switch on the remaining router LAN port.
 2. Set each ADAM-6024 analog channel AI0-AI3 to 4-20 mA (range code 7),
    set current mode jumpers, and VERIFY programmed transmitter spans.
    The code's common 0-150 C transmitter range is PROVISIONAL.
@@ -45,7 +45,7 @@ LAUNCH ON CENTRAL WINDOWS MATLAB PC
   The trip entries are bounded by the provisional transmitter spans configured
   in UnitOpsMaster.m. Verify/correct these spans before any live operation.
 - For student station codes, click 'Open station access codes' on instructor PC.
-- Remote students open http://192.168.0.200:8088 over LAB Wi-Fi.
+- Remote students open http://192.168.0.200:8088 over wired lab Ethernet.
 - The Python bridge must run (the launcher starts it automatically). It
   does NOT own temperature data, DO writes, or PID loops.
 
@@ -91,3 +91,7 @@ NOTES
   Click the MATLAB instructor button "Open station access codes" to view them.
 - Keep the network isolated from the URI production LAN or coordinate with IT.
 - This is a prototype for teaching, not a safety-rated industrial controller.
+
+LATEST BACKEND: atomic heartbeat replacement, Windows status-file sharing,
+optional diagnostics and immediate OFF recovery. See docs/HEARTBEAT_DIAGNOSTICS.md.
+R.O.M.E.: the current student HMI includes Digital Twin, Live Experiment and ZN / IMC Tuning. See docs/HMI.md. The original automated regression tests are not included in this candidate.

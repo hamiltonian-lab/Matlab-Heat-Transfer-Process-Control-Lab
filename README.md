@@ -2,18 +2,34 @@
 
 **MATLAB PID control · digital twin · Modbus TCP · industrial DAQ · engineering education**
 
-An experimental teaching platform that connects **four independent student browser stations** to a central MATLAB controller. Students explore a first-order thermal digital twin, compare PI/PID tuning strategies, monitor temperature measurements from analog transmitters, and after qualified commissioning run closed-loop heating experiments using industrial I/O.
+An experimental teaching platform that connects **four separately authenticated student browser stations** to a central MATLAB controller. Students explore a first-order thermal digital twin, compare PI/PID tuning strategies, monitor temperature measurements from analog transmitters, and after qualified commissioning run closed-loop heating experiments using industrial I/O.
 
 > [!IMPORTANT]
 > **Prototype / educational software - not a safety-rated industrial controller.** Independent hardware overtemperature protection, appropriate electrical disconnects, and a qualified review are essential. See [Safety and security](SECURITY.md) and [Commissioning](docs/COMMISSIONING.md).
 
-## Interface preview
+## R.O.M.E. — Real-Time Operations and Modeling Environment
 
-| Digital twin | Live experiment |
+The current student HMI uses a process mimic with a water vessel, temperature probe, immersion heater and inlet/outlet paths. The schematic water level and valve symbols are illustrative, not live instruments. The browser separates process temperature, applied setpoint, calculated duty, heater request, and digital logic readback. A separate MATLAB console retains physical arming and instructor supervision.
+
+### Student browser HMI
+
+| Digital Twin | Live Experiment |
 |:--:|:--:|
-| ![Simulation dashboard; illustrative readings](assets/student-simulation.png) | ![Live control dashboard; illustrative readings](assets/student-live.png) |
+| ![Digital Twin](assets/student-simulation.png) | ![Live Experiment](assets/student-live.png) |
+| **ZN / IMC Tuning** | **Station sign-in** |
+| ![Tuning](assets/student-tuning.png) | ![Sign-in](assets/student-login.png) |
 
-<sub>Images show **offline demonstration readings**, not a live heater test. Additional screens: [student login](assets/student-login.png) · [ZN/IMC tuning](assets/student-tuning.png). For a self-contained interactive sample, download and open [the offline browser preview](demo/offline-browser-preview.html); demo code `123456` is illustrative only.</sub>
+Screenshots are rendered using the actual current browser files with synthetic data. [Offline browser preview](demo/offline-browser-preview.html) — download and open locally; demo code `123456`. No physical equipment or MATLAB is connected. See the [HMI guide](docs/HMI.md) for status, chart and control semantics.
+
+### MATLAB instructor console
+
+The `Unit Operations | Four-Station MATLAB Controller` window is a separate 1100 × 800 MATLAB figure. It presents module status and the student URL, a nine-column four-station status table, four hardware-arm checkboxes, four editable software temperature trips, and a bottom row of four commands:
+
+| STOP ALL / DO0-DO3 OFF | Open station access codes | STOP + Disarm all stations | Reconnect digital module |
+|:--|:--|:--|:--|
+| Stop all runs and request outputs OFF | Open locally generated six-digit codes | Same stop/disarm action as the first button | Stop live PID and reconnect digital I/O |
+
+See [HMI and instructor console](docs/HMI.md) for the exact controls, data fields, and behavior. No MATLAB screenshot is supplied because the desktop GUI was not run for this documentation revision.
 
 ## Experimental process and benchtop setup
 
@@ -39,6 +55,7 @@ flowchart LR
       WEB <-->|Local JSON state / command queue| MAT
     end
     B1 & B2 & B3 & B4 <-->|Lab LAN / HTTP :8088| WEB
+    MAT --> LOG[Persistent experiment CSVs]
     MAT <-->|Modbus TCP| AI[ADAM-6024\nAI0–AI3]
     MAT <-->|Modbus TCP| DO[ADAM-6050\nDO0–DO3]
     TX[Four 4–20 mA temperature transmitters] --> AI
@@ -46,7 +63,7 @@ flowchart LR
     LV -.-> HEAT[Heater circuits\nseparate protective design required]
 ```
 
-**Separation of responsibilities:** The Python bridge serves the web GUI, authenticates station sessions, and queues commands; MATLAB alone performs Modbus reads/writes, simulation, PID calculations, and instructor control. Students need only a browser.
+**Separation of responsibilities:** The Python bridge serves the web GUI, authenticates station sessions, and queues commands; MATLAB alone performs Modbus reads/writes, simulation, PID calculations, and instructor control. Students need only a browser. The master PC and both ADAM modules connect to the lab router; its remaining LAN port connects to the Ethernet switch serving the four student PCs. All student connections are wired Ethernet.
 
 ## Features
 
@@ -55,7 +72,8 @@ flowchart LR
 - **P / PI / PID:** proportional, integral and derivative actions, 0–100% duty, time-proportioned SSR commands.
 - **Tuning comparison:** Ziegler–Nichols PI/PID, conservative IMC PI, manual PID, rule-based fuzzy gain scheduling.
 - **Live measurements:** four 4–20 mA analog channels (temperature span must be verified).
-- **Separated CSV downloads:** simulation and live views expose different column sets (see limitations below).
+- **Persistent experiment logging:** separate simulation/live CSVs on the master PC, with sample indices, actual timestamps, PID contributions, settings and event annotations. Browser downloads select the latest run of the corresponding mode (tuning uses the simulation export).
+- **Heartbeat reliability:** per-station atomic heartbeat writes, Windows delete-sharing status reads, and optional local diagnostics. Failed OFF verification triggers an immediate reconnection attempt; this is logical readback, not electrical isolation.
 - **Instructor console:** arming, software temperature trips, digital reconnection, output OFF commands, station code viewing.
 
 ## Quick start (software)
@@ -76,6 +94,21 @@ flowchart LR
 6. First evaluate the **simulation** without energizing physical outputs. Live use requires separate commissioning of sensors, I/O, protections, and wiring.
 
 Read the full [Installation & launch guide](docs/GETTING_STARTED.md) and [hardware commissioning checklist](docs/COMMISSIONING.md).
+
+## Standalone test bench
+
+The [test bench](test_bench/README.md) contains five small MATLAB examples covering DAQ communication, transmitter scaling, single-vessel PID simulation, PID demand from a real sensor (read-only), and an optional isolated low-voltage DO indicator test. The [early commissioning scripts](test_bench/early_scripts/README.md) preserve the eleven original supplied MATLAB examples and their historical settings. No browser or main application is required.
+
+## Automated regression tests
+
+The [test suite](tests/README.md) exercises heartbeat renewal, station isolation, file-replacement failures, diagnostic logging, browser polling, and logical OFF recovery using temporary files and fake clients. The [synthetic telemetry fixture](tests/run_heartbeat_fixture.py) serves the real browser and bridge without MATLAB or ADAM hardware; it is distinct from the standalone offline demo and does not simulate dynamic PID response or execute commands.
+
+```text
+python -B -m unittest discover -s tests -p test_heartbeat_diagnostics.py -v
+node tests/test_browser_heartbeat_diagnostics.js
+```
+
+The December 3 packaging check passed seven Python tests (one Windows-only test skipped), the Node browser regression, and a short four-station synthetic fixture smoke test. MATLAB regression tests are included but were not executed in this environment. See [Heartbeat diagnostics](docs/HEARTBEAT_DIAGNOSTICS.md) for tracing and [Tests](tests/README.md) for the MATLAB commands.
 
 ## Station mapping
 
@@ -106,30 +139,36 @@ The controller computes PI/PID terms from **setpoint minus temperature**, with s
 ## Repository layout
 
 ```text
-four-station-process-control-lab/
+Matlab-Heat-Transfer-Process-Control-Lab/
 ├── README.md                    # Overview, screenshots, architecture
 ├── UnitOpsMaster.m              # MATLAB acquisition, control, twin, instructor GUI
 ├── Start_UnitOps_Lab.m          # Launch master and Python bridge
 ├── Verify_Dual_ADAM.m          # Read-only Modbus/I-O check
 ├── Launch_Lab.bat               # Optional Windows launcher
 ├── bridge.py                    # Python HTTP bridge and session handling
+├── heartbeat_diagnostics.py     # Optional Python poll tracing
+├── UnitOpsHeartbeatDiagnostics.m # Optional MATLAB tick tracing
+├── readUnitOpsHeartbeat.m       # Shared heartbeat freshness check
 ├── www/                         # Student HTML, JavaScript, CSS
 ├── runtime/                     # Local generated state (ignored by Git)
-├── assets/                      # Offline example screenshots
-├── demo/                        # Standalone UI preview (no hardware connection)
+├── assets/                      # Apparatus, schematic and current HMI screenshots
+├── demo/                        # Standalone synthetic browser preview
 ├── docs/                        # Technical and teaching documentation
+├── tests/                       # Hardware-free regression tests and synthetic telemetry fixture
+├── test_bench/                  # Standalone and historical MATLAB examples
 ├── SECURITY.md                  # Access controls and safe-use scope
-├── CHANGELOG.md                 # Version notes
+├── CHANGELOG.txt                # Consolidated dated version notes
 └── .gitignore                   # Excludes credentials and live data
 ```
 
-The original `.txt` launch, wiring, verification, and change notes are retained for traceability.
+The original launch, wiring and verification guides are retained. The six historical revision notes are consolidated in [CHANGELOG.txt](CHANGELOG.txt).
 
 ## Documentation
 
 | Topic | Link |
 |---|---|
 | Installation and operation | [Getting started](docs/GETTING_STARTED.md) |
+| Student dashboard and instructor controls | [HMI guide](docs/HMI.md) |
 | Control/data flow | [Architecture](docs/ARCHITECTURE.md) |
 | FOPDT and discrete PID | [Control model](docs/CONTROL_MODEL.md) |
 | ZN, IMC, manual and fuzzy control | [Tuning methods](docs/TUNING.md) |
@@ -138,10 +177,12 @@ The original `.txt` launch, wiring, verification, and change notes are retained 
 | CSV schemas and limitations | [Data and exports](docs/DATA_EXPORTS.md) |
 | Known issues, improvements | [Limitations and roadmap](docs/ROADMAP.md) |
 | Troubleshooting | [Troubleshooting](docs/TROUBLESHOOTING.md) |
+| Heartbeat and OFF recovery | [Heartbeat diagnostics](docs/HEARTBEAT_DIAGNOSTICS.md) |
+| Regression tests and fixture | [Testing](tests/README.md) |
 
 ## Project status and scope
 
-**Current package baseline:** the `192.168.0.200` master-IP build from November 2026, including six-digit station logins, a corrected UTC timestamp, browser-mode-specific CSV exports, and instructor GUI layout adjustments. **The underlying source files were not altered for this GitHub packaging.**
+**Current source baseline:** latest individually supplied backend and redesigned R.O.M.E. frontend (received December 3, 2026), including the November 16 startup fix and November 24 documented heartbeat and digital OFF recovery work. Production application source is preserved apart from explanatory comments. The original regression tests are included; see [test instructions and verification results](tests/README.md). Runtime files and original private bench traces are excluded.
 
-Some known limitations: one-second timer can miss very short PWM commands; simulation and live currently **share PID gains/setpoint**; each station retains only a bounded recent history; current CSVs separate *columns* but do not filter inactive samples. See [Roadmap](docs/ROADMAP.md).
+Some known limitations: one-second timer can miss very short PWM commands; simulation and live currently **share PID gains/setpoint**; each station retains a bounded 400-row history (browser draws the latest 250 samples) independently of persistent run files. The latest-run export may include intentional cooldown or paused measurements; use state flags and events to interpret these. No new MATLAB or hardware validation is claimed. See [Roadmap](docs/ROADMAP.md).
 

@@ -1,0 +1,24 @@
+# Local runtime, access codes, student measurements and command queues
+/runtime/*
+!/runtime/.keep
+!/runtime/README.md
+!/runtime/inbox/
+/runtime/inbox/*
+!/runtime/inbox/.keep
+# MATLAB data, temporary output and editor backups
+*.mat
+*.asv
+*.m~
+*.autosave
+*.csv
+*.xlsx
+# Python bytecode and local environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.env

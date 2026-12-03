@@ -6,7 +6,7 @@ This project is designed for a **trusted, isolated teaching-laboratory LAN**. It
 
 ### Keep private
 
-- Do **not** commit `runtime/access_codes.json`, `runtime/ACCESS_CODES_FOR_INSTRUCTOR.txt`, `runtime/inbox/`, station JSON, live data CSVs or browser heartbeats.
+- Do **not** commit `runtime/access_codes.json`, `runtime/ACCESS_CODES_FOR_INSTRUCTOR.txt`, `runtime/inbox/`, station JSON, live data CSVs (including `runtime/experiment_logs/`) or browser heartbeats.
 - Do not publish API tokens, institutional network credentials, remote access details, students' work, personal information or actual panel wiring metadata without review.
 
 ### Safety engineering requirements

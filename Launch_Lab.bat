@@ -8,5 +8,5 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-start "UnitOps MATLAB Instructor" matlab -nosplash -r "cd('%~dp0'); Start_UnitOps_Lab;"
+start "UnitOps MATLAB Instructor" matlab -r "cd('%~dp0'); Start_UnitOps_Lab;"
 exit /b 0

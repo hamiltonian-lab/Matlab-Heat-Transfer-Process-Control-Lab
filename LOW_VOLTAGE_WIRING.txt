@@ -47,7 +47,7 @@ NETWORK:
   Router LAN 1 ---- Central MATLAB PC Ethernet (192.168.0.200)
   Router LAN 2 ---- ADAM-6024 Ethernet (192.168.0.20)
   Router LAN 3 ---- ADAM-6050 Ethernet (192.168.0.21 proposed)
-  Student PC1-4 -- 2.4/5GHz lab Wi-Fi --> Router LAN (same subnet)
+  Router LAN 4 ---- NETGEAR FS605 switch ---- Student PC1-4 (wired Ethernet)
   Router WAN disconnected for this isolated initial test.
 
 POWER CHECK:

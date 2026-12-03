@@ -2,10 +2,35 @@
 Python stdlib HTTP server for student browsers on an isolated local LAN.
 """
 import argparse, csv, io, json, math, os, pathlib, secrets, threading, time, uuid
+from contextlib import contextmanager, nullcontext, suppress
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
+from heartbeat_diagnostics import HeartbeatDiagnostics
+
+if os.name == 'nt':
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    _kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    _create_file = _kernel32.CreateFileW
+    _create_file.argtypes = (
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    )
+    _create_file.restype = wintypes.HANDLE
+    _close_handle = _kernel32.CloseHandle
+    _close_handle.argtypes = (wintypes.HANDLE,)
+    _close_handle.restype = wintypes.BOOL
+    _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+    _GENERIC_READ = 0x80000000
+    _FILE_SHARE_READ = 0x1
+    _FILE_SHARE_WRITE = 0x2
+    _FILE_SHARE_DELETE = 0x4
+    _OPEN_EXISTING = 3
+    _FILE_ATTRIBUTE_NORMAL = 0x80
 
 ROOT = pathlib.Path(__file__).resolve().parent
 RUNTIME = ROOT / 'runtime'
@@ -16,14 +41,62 @@ COMMANDS.mkdir(exist_ok=True)
 CODES = RUNTIME / 'access_codes.json'
 LOCK = threading.Lock()
 SESSIONS = {}
+HEARTBEAT_LOCKS = tuple(threading.Lock() for _ in range(4))
 
 
+# Publish complete JSON files instead of exposing partial command data.
 def atomic_json(path, obj):
     tmp = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
     tmp.write_text(json.dumps(obj, separators=(',', ':')), encoding='utf-8')
     os.replace(tmp, path)
 
 
+@contextmanager
+# Allow concurrent status publication while a browser poll reads a snapshot.
+def open_station_status(path):
+    if os.name != 'nt':
+        with path.open(encoding='utf-8') as stream:
+            yield stream
+        return
+
+    # Permit MATLAB to publish the next snapshot while this handle reads the old one.
+    handle = _create_file(
+        os.fspath(path), _GENERIC_READ,
+        _FILE_SHARE_READ | _FILE_SHARE_WRITE | _FILE_SHARE_DELETE,
+        None, _OPEN_EXISTING, _FILE_ATTRIBUTE_NORMAL, None,
+    )
+    if handle == _INVALID_HANDLE_VALUE:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY | os.O_NOINHERIT)
+    except BaseException:
+        _close_handle(handle)
+        raise
+    try:
+        with os.fdopen(descriptor, 'r', encoding='utf-8', closefd=False) as stream:
+            yield stream
+    finally:
+        os.close(descriptor)
+
+
+# Serialize each station heartbeat and publish by atomic replacement.
+def write_heartbeat(station):
+    path = RUNTIME / f'heartbeat{station}.txt'
+    tmp = path.with_name(f'{path.name}.{os.getpid()}.part')
+    with HEARTBEAT_LOCKS[station - 1]:
+        timestamp = time.time()
+        try:
+            # Leave the previous heartbeat readable until its replacement is complete.
+            tmp.write_text(str(timestamp), encoding='utf-8')
+            os.replace(tmp, path)
+        except OSError:
+            with suppress(OSError):
+                tmp.unlink(missing_ok=True)
+            raise
+    return timestamp
+
+
+# Retain valid local station credentials across restarts.
 def load_codes():
     # Four different 6-digit numeric student codes. Preserve valid existing codes
     # across restarts; automatically replace older long/alphanumeric codes.
@@ -72,17 +145,78 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
-    def auth(self):
+    def auth(self, poll=None):
         try:
             c=SimpleCookie(); c.load(self.headers.get('Cookie', ''))
             sid=c.get('lab_session').value if c.get('lab_session') else ''
             with LOCK:
                 data=SESSIONS.get(sid)
             if data and data['until'] > time.time():
+                if poll:
+                    poll.fields.update(auth_result='accepted', station=data['station'])
                 return data
-        except Exception:
-            pass
+            if poll:
+                poll.fields['auth_result'] = 'expired' if data else ('unknown_session' if sid else 'missing_session')
+                if data:
+                    poll.fields['station'] = data['station']
+        except Exception as exc:
+            if poll:
+                poll.fields['auth_result'] = 'auth_error'
+                poll.error(exc)
         return None
+
+    def state_response(self, poll, kind, body, status=200):
+        if poll:
+            poll.step('response')
+            response = {'kind': kind, 'status': status, 'completed': False}
+            poll.fields['responses'].append(response)
+        self.send_json(body, status)
+        if poll:
+            response['completed'] = True
+
+    # Authenticate, read station state, renew heartbeat and respond.
+    def send_state(self):
+        diagnostics = getattr(self.server, 'heartbeat_diagnostics', None)
+        with diagnostics.poll(self.headers) if diagnostics else nullcontext() as poll:
+            auth = self.auth(poll)
+            if not auth:
+                self.state_response(poll, 'unauthorized', {'error':'Sign in with the station code'}, 401)
+                return
+            station = auth['station']
+            filename = RUNTIME / f'station{station}.json'
+            try:
+                if poll:
+                    poll.step('status_read')
+                with open_station_status(filename) as status_file:
+                    raw = status_file.read()
+                if poll:
+                    poll.step('status_parse')
+                v = json.loads(raw)
+                # Never misrepresent an old measurement as live
+                epoch = float(v.get('timestamp_epoch', 0))
+                age = time.time() - epoch
+                v['engine_online'] = bool(-5 < age < 6)
+                v['age_s'] = round(max(0, age), 1)
+                if poll:
+                    poll.fields.update(
+                        status_epoch_s=epoch if math.isfinite(epoch) else None,
+                        status_age_s=age if math.isfinite(age) else None,
+                        engine_online=v['engine_online'],
+                    )
+                    for name in ('output_armed', 'live_running'):
+                        if isinstance(v.get(name), bool):
+                            poll.fields[name] = v[name]
+                    poll.step('heartbeat_write')
+                # Browser poll doubles as a short-lived student heartbeat for MATLAB.
+                heartbeat = write_heartbeat(station)
+                if poll:
+                    poll.heartbeat_written(heartbeat)
+                self.state_response(poll, 'state', {'station':station, 'data':v})
+            except (OSError, ValueError, TypeError) as exc:
+                if poll:
+                    poll.error(exc)
+                self.state_response(poll, 'waiting', {'station':station, 'data':None,
+                                                      'error':'Waiting for MATLAB master'})
 
     def read_body(self):
         n=int(self.headers.get('Content-Length', '0'))
@@ -101,21 +235,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({'server':'ready','engine':'MATLAB owns control; this is HTTP transport only'})
             return
         if path=='/api/state':
-            auth=self.auth()
-            if not auth:
-                self.send_json({'error':'Sign in with the station code'}, 401);return
-            filename=RUNTIME / f'station{auth["station"]}.json'
-            try:
-                v=json.loads(filename.read_text(encoding='utf-8'))
-                # Never misrepresent an old measurement as live
-                age=time.time()-float(v.get('timestamp_epoch', 0))
-                v['engine_online'] = bool(-5 < age < 6)
-                v['age_s'] = round(max(0, age), 1)
-                # Browser poll doubles as a short-lived student heartbeat for MATLAB.
-                (RUNTIME / f'heartbeat{auth["station"]}.txt').write_text(str(time.time()),encoding='utf-8')
-                self.send_json({'station':auth['station'],'data':v})
-            except (OSError,ValueError,TypeError):
-                self.send_json({'station':auth['station'],'data':None,'error':'Waiting for MATLAB master'})
+            self.send_state()
             return
         if path=='/api/me':
             auth=self.auth();self.send_json({'station':auth['station'] if auth else None});return
@@ -222,12 +342,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({'error':str(exc)},400)
 
 
+# Start the transport service and optional local tracing.
 def main():
     a=argparse.ArgumentParser()
     a.add_argument('--host',default='192.168.0.200');a.add_argument('--port',type=int,default=8088)
     opt=a.parse_args()
-    server=ThreadingHTTPServer((opt.host,opt.port),Handler)
-    print(f'Browser bridge running at http://{opt.host}:{opt.port} (no Modbus in Python)',flush=True)
-    server.serve_forever(poll_interval=.25)
+    with ThreadingHTTPServer((opt.host,opt.port),Handler) as server:
+        diagnostics = None
+        if os.environ.get('UNITOPS_HEARTBEAT_DIAGNOSTICS') == '1':
+            diagnostics = HeartbeatDiagnostics(RUNTIME / 'heartbeat_diagnostics')
+            server.heartbeat_diagnostics = diagnostics
+        try:
+            print(f'Browser bridge running at http://{opt.host}:{opt.port} (no Modbus in Python)',flush=True)
+            server.serve_forever(poll_interval=.25)
+        finally:
+            if diagnostics:
+                diagnostics.close()
 
 if __name__=='__main__':main()
