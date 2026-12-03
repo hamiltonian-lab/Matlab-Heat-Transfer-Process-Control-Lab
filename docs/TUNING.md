@@ -1,8 +1,10 @@
 # Model-based tuning options
 
-The tuning panel consumes the currently entered digital-twin parameters: $K_p^{plant}=\texttt{gain}/100$ (units °C per percent heater command), $\tau=\texttt{tau}$ and $L=\max(1,\texttt{deadtime})$.
+The tuning panel consumes the currently applied digital-twin parameters: $K_p^{plant}=\texttt{gain}/100$ (units °C per percent heater command), $\tau=\texttt{tau}$ and $L=\max(1,\texttt{deadtime})$.
 
 It writes calculated **controller** gains $K_p$, $K_i$, $K_d$ into the **same station gains used by simulation and live PID**. It does *not* perform real-time system identification.
+
+The current student tab is labeled **ZN / IMC Tuning**. Choose a method and select **Calculate & apply gains**; the panel keeps PID and model controls visible. It uses the simulation charts and export link. See [HMI guide](HMI.md).
 
 ## Available methods (as implemented)
 

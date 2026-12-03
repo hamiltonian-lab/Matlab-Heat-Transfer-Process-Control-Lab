@@ -13,6 +13,8 @@
 - Independently commission thermal cutoffs, wiring protection, disconnect(s), grounding, and emergency stop provisions; assess SSR fail-closed behavior.
 - Only after the above review, conduct supervised tests on **one station at a time**, then assess simultaneous operation and thermal/electrical loading.
 
+For the persistent logging release, also follow [logging verification](../VERIFY_NEW_LOGGING.txt), including a simulation longer than the recent-history buffer, stop/restart and browser disconnect tests.
+
 ## Critical limitations
 
 - `STOP ALL` attempts to command Modbus outputs OFF, **not** to isolate heater mains.
@@ -23,3 +25,5 @@
 - Student browser connections use HTTP over an assumed trusted isolated lab LAN; they are not suitable for access across the public internet.
 
 Records from commissioning, electrical design review, real-world control validation, and qualified sign-off are not included in this repository.
+
+If a logical OFF cannot be verified, the current controller attempts immediate digital recovery and disarms all stations. Do not assume successful logical readback proves heater power is isolated. See [Heartbeat diagnostics](HEARTBEAT_DIAGNOSTICS.md).

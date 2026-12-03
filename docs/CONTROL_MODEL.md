@@ -21,11 +21,11 @@ $$
 The code advances the model using a first-order exact exponential update over the elapsed callback interval:
 
 $$
-T_{k+1}=T_k + \left(1-e^{-\Delta t/\tau}\right)(T_{target,k}-T_k),
+T_{k+1}=T_k + \left(1-e^{-\Delta t/\max(1,\tau)}\right)(T_{target,k}-T_k),
 \quad T_{target,k}=T_{amb}+K\,u_{delayed,k}/100 + D.
 $$
 
-Dead time is approximated by a per-station queue of past commands. Changes in MATLAB callback intervals change the discrete delay approximation.
+The implementation floors the integration time constant at 1 s and clamps callback `dt` to 0.2–3 s. Dead time is approximated by a per-station queue of past commands. Changes in MATLAB callback intervals change the discrete delay approximation.
 
 ### Example
 

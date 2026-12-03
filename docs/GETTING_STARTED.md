@@ -17,7 +17,9 @@
 6. Run `master = Start_UnitOps_Lab;` (or use `Launch_Lab.bat` if MATLAB is on PATH).
 7. Verify `http://192.168.0.200:8088/api/health` responds on the master, and the student address `http://192.168.0.200:8088` loads on another lab-connected machine.
 8. In the instructor GUI, click **Open station access codes**, then assign one of the generated six-digit codes to each station. Codes are stored only in the local, gitignored `runtime/` directory.
-9. Begin with the **Simulation** tab. Live heater control requires the separate [commissioning process](COMMISSIONING.md).
+9. Begin with the **Digital Twin** tab. Live heater control requires the separate [commissioning process](COMMISSIONING.md).
+
+For the exact instructor buttons, student tabs, chart semantics and export labels, see [HMI guide](HMI.md). To inspect the student interface without MATLAB or hardware, download the [offline browser preview](../demo/offline-browser-preview.html) and open it locally; use demo code `123456`.
 
 ## Where settings currently live
 
@@ -28,7 +30,7 @@
 | Digital module IP | `UnitOpsMaster.m`, `Verify_Dual_ADAM.m` | `192.168.0.21` |
 | WIKA input temperature ranges | `UnitOpsMaster.m` | 0–150 °C (provisional) |
 | Instructor software trips | `UnitOpsMaster.m` | 60 °C initially, adjustable |
-| Student codes, states, history | `runtime/` | Generated on first run; never commit |
+| Student codes, states, history, experiment logs | `runtime/` | Generated on first run; never commit |
 
 ## Networking tips
 
@@ -36,6 +38,10 @@
 - For a Windows firewall rule, allow inbound TCP 8088 **only on the trusted lab network**, not on public or unrestricted campus networks.
 - Module Modbus TCP (502) must be reachable by MATLAB; student browsers should **not** need direct module access.
 - A ping result proves network-layer reachability, not that the browser server or Modbus register mapping is correct.
+
+## Starting after the November 16 hotfix
+
+Close the previous MATLAB controller and Python bridge before launching from the new folder. If MATLAB still has the old class definition loaded, clear old controller objects, run `clear classes`, then `master = Start_UnitOps_Lab;`. Check that a simulation creates a CSV in `runtime/experiment_logs/`. See [logging verification](../VERIFY_NEW_LOGGING.txt).
 
 ## Closing and restarting
 
